@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    project: "p02-quantization-edge"
+    env: "edge-cpu-demo"
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: "edge-inference-api"
+    metrics_path: /metrics
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["edge-api:8000"]
+        labels:
+          service: "mri-classifier"
+          precision: "INT8"
+
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]

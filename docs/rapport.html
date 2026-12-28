@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rapport P02 – Quantification d'un CNN pour déploiement Edge</title>
+  <style>
+    :root { --primary: #1e3a8a; --accent: #0f766e; --danger: #b91c1c; --bg: #f8fafc; --border: #cbd5e1; --text: #0f172a; --muted: #475569; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: var(--text); background: #e2e8f0; margin: 0; padding: 24px; line-height: 1.55; }
+    .page { max-width: 980px; margin: 0 auto; background: white; padding: 44px 52px; border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12); }
+    header { border-bottom: 3px solid var(--primary); padding-bottom: 16px; margin-bottom: 24px; }
+    .tag { display: inline-block; background: #dbeafe; color: var(--primary); font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.04em; }
+    h1 { font-size: 26px; margin: 10px 0 6px; color: var(--primary); }
+    .meta { color: var(--muted); font-size: 13.5px; }
+    h2 { font-size: 18px; color: var(--primary); border-left: 4px solid var(--accent); padding-left: 10px; margin-top: 28px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: 12.8px; }
+    th, td { border: 1px solid var(--border); padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; color: #0f172a; font-weight: 600; }
+    tr.highlight { background: #ecfdf5; font-weight: 600; }
+    .num { text-align: right; }
+    .ok { color: #15803d; font-weight: 700; }
+    .ko { color: var(--danger); font-weight: 700; }
+    .callout { background: #f0f9ff; border-left: 4px solid #0284c7; padding: 12px 16px; border-radius: 6px; margin: 14px 0; font-size: 13.5px; }
+    .warn { background: #fef2f2; border-left: 4px solid var(--danger); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0; }
+    .kpi { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; text-align: center; }
+    .kpi .val { font-size: 22px; font-weight: 800; color: var(--primary); }
+    .kpi .lbl { font-size: 12px; color: var(--muted); }
+    img { max-width: 100%; height: auto; display: block; margin: 12px auto; border: 1px solid #e2e8f0; border-radius: 6px; }
+    code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 90%; }
+    footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); text-align: center; }
+    @media print { body { background: white; padding: 0; } .page { box-shadow: none; padding: 20px; max-width: 100%; } h2 { page-break-after: avoid; } img, table { page-break-inside: avoid; } }
+  </style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <span class="tag">ESEO Paris-Vélizy · Architectures de l'IA</span>
+    <h1>P02 – Quantification d'un CNN pour déploiement Edge</h1>
+    <div class="meta">
+      Dataset : <em>Brain Tumor MRI Dataset</em> (4 classes) · Kaggle GPU T4 x2 (<code>cuda:0</code>) &amp; Intel Xeon 4 cœurs ·
+      PyTorch 2.11.0+cu130<br />
+      Binôme : <em>Wiem Ben M'sahel &amp; Mohamed Hamza Allani</em>
+    </div>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="val">÷ 3.84</div><div class="lbl">Taille INT8 vs FP32 (0.41 Mo)</div></div>
+    <div class="kpi"><div class="val">× 1.84</div><div class="lbl">Latence p50 CPU (6.75 ms)</div></div>
+    <div class="kpi"><div class="val">× 3.35</div><div class="lbl">Débit bs64 CPU (162 img/s)</div></div>
+    <div class="kpi"><div class="val">0.00 pt</div><div class="lbl">Δ Accuracy INT8 (88.44 %)</div></div>
+  </div>
+
+  <h2>1. Contexte et Cahier des Charges</h2>
+  <p>Objectif : déployer un CNN de classification d'IRM cérébrales (<code>glioma</code>, <code>meningioma</code>, <code>notumor</code>, <code>pituitary</code>) sur une cible <strong>CPU Edge</strong> en respectant des seuils explicites.</p>
+  <table>
+    <thead><tr><th>Contrainte SLA</th><th>Seuil</th><th>Justification</th></tr></thead>
+    <tbody>
+      <tr><td>Perte d'accuracy vs FP32</td><td>≤ 1.0 pt</td><td>Qualité globale préservée après quantification</td></tr>
+      <tr><td>Recall minimal par classe</td><td>≥ 80.0 %</td><td>Ne pas manquer une classe tumorale critique</td></tr>
+      <tr><td>Latence p95 (batch = 1)</td><td>≤ 20.0 ms</td><td>Inférence temps réel image par image</td></tr>
+      <tr><td>Taille modèle / Mémoire CPU (bs64)</td><td>≤ 5 Mo / ≤ 60 Mo</td><td>Empreinte compatible avec un conteneur Edge léger</td></tr>
+    </tbody>
+  </table>
+
+  <h2>2. Protocole : pourquoi FP32 (GPU &amp; CPU), FP16 (GPU) et INT8 (CPU) ?</h2>
+  <div class="callout">
+    <strong>Contrainte matérielle :</strong> Un CPU x86 sans AVX-512 FP16 émule le FP16 en FP32, tandis que le GPU <strong>Tesla T4</strong> possède des <strong>Tensor Cores</strong> dédiés au FP16 (×1.65 débit, ÷2.04 VRAM). Inversement, le backend PyTorch <strong>INT8 <code>fbgemm</code></strong> s'exécute uniquement sur CPU x86.<br />
+    <strong>Rigueur scientifique :</strong> Pour isoler l'effet de la précision de l'effet du matériel, chaque variante est comparée au FP32 <strong>du même appareil</strong>.
+  </div>
+
+  <h2>3. Tableau de Compromis (Résultats Kaggle Réels)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Variante</th><th>Appareil</th><th class="num">Acc (%)</th><th class="num">F1 macro</th><th class="num">Recall min</th>
+        <th class="num">Taille (Mo)</th><th class="num">p50 / p95 (ms)</th><th class="num">Bout-en-bout*</th>
+        <th class="num">Débit (img/s)</th><th class="num">Mém. bs64</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>FP32 (GPU)</td><td>GPU</td><td class="num">88.44</td><td class="num">88.22</td><td class="num ko">73.25 %</td><td class="num">1.571</td><td class="num">0.772 / 0.863</td><td class="num">3.85 ms</td><td class="num">5 174</td><td class="num">351.3 Mo</td></tr>
+      <tr><td>FP16 (GPU)</td><td>GPU</td><td class="num">88.38</td><td class="num">88.17</td><td class="num ko">73.50 %</td><td class="num">0.790</td><td class="num">0.788 / 0.910</td><td class="num">3.87 ms</td><td class="num">8 557</td><td class="num">172.0 Mo</td></tr>
+      <tr><td>FP32 (CPU)</td><td>CPU</td><td class="num">88.44</td><td class="num">88.22</td><td class="num ko">73.25 %</td><td class="num">1.571</td><td class="num">12.450 / 13.327</td><td class="num">15.53 ms</td><td class="num">48.5</td><td class="num ko">88.3 Mo</td></tr>
+      <tr class="highlight"><td>INT8 (CPU)</td><td>CPU</td><td class="num">88.44</td><td class="num">88.20</td><td class="num ko">72.25 %</td><td class="num ok">0.409</td><td class="num ok">6.751 / 7.577</td><td class="num ok">9.83 ms</td><td class="num ok">162.4</td><td class="num ok">45.7 Mo</td></tr>
+    </tbody>
+  </table>
+  <p style="font-size:12px;color:#475569">*Inclut le prétraitement médian mesuré à <strong>3.08 ms/image</strong>. Export TorchScript INT8 : <strong>0.444 Mo</strong> (concordance <strong>100.00 %</strong> sur 320 images). Test complémentaire FP16 GPU <code>channels_last</code> : p50 = <code>0.920 ms</code>, p95 = <code>1.043 ms</code>.</p>
+  <img src="../results/courbes_compromis.png" alt="Courbes de compromis" />
+
+  <h2>4. Analyse Qualité &amp; Goulots d'Étranglement</h2>
+  <div class="callout warn">
+    <strong>Décision SLA :</strong> Aucune variante ne passe le seuil <code>Recall min ≥ 80 %</code> car <strong><code>glioma</code></strong> plafonne à <strong>73.25 % (FP32)</strong> et <strong>72.25 % (INT8)</strong> (malgré une précision de 95.7 % sur <code>glioma</code> et 100.0 % de recall sur <code>notumor</code>). <code>INT8 (CPU)</code> est la meilleure candidate technique mais <strong>non validée pour le déploiement</strong>.
+  </div>
+  <img src="../results/recall_vs_sla.png" alt="Recall par classe vs SLA" />
+  <img src="../results/latence_bout_en_bout.png" alt="Latence bout en bout" />
+  <p>Le profileur PyTorch montre que sur <strong>FP16 (GPU)</strong>, <code>nchwToNhwcKernel</code> consomme <strong>14.9 %</strong> du temps ; sur <strong>FP32 (CPU)</strong>, <code>max_pool2d_with_indices</code> pèse <strong>51.5 %</strong>. En <strong>INT8 (CPU)</strong>, la fusion Conv+BN+ReLU concentre <strong>94.9 %</strong> du temps dans <code>quantized::conv2d_relu</code>.</p>
+
+  <h2>5. Déploiement &amp; Monitoring (Prometheus + Grafana)</h2>
+  <p>Stack complète prête à lancer via <code>docker compose --profile demo up --build</code> : API FastAPI CPU TorchScript (<code>:8000</code>), Prometheus avec 6 alertes SLA (<code>:9090</code>) et Grafana avec dashboard pré-provisionné de 21 panels (<code>:3000</code>).</p>
+  <img src="architecture_monitoring.png" alt="Architecture déploiement et monitoring" />
+
+  <h2>6. Conclusion</h2>
+  <p>La quantification statique INT8 divise la taille par <strong>3.84</strong>, accélère la latence CPU p50 par <strong>1.84</strong> (<strong>6.75 ms</strong>), triple le débit (<strong>×3.35</strong>) et divise la mémoire par <strong>1.93</strong> sans aucune perte d'accuracy globale (<strong>88.44 %</strong>). Prochaines étapes : résolution <code>224×224</code> ou modèle léger pré-entraîné (MobileNetV3 / ResNet18) + QAT pour dépasser 80 % de recall sur <code>glioma</code>, puis test ONNX Runtime sur cible Edge réelle (Raspberry Pi 5 / Jetson).</p>
+
+  <footer>
+    P02 – Quantification d'un CNN pour déploiement Edge · ESEO Paris-Vélizy · Wiem Ben M'sahel &amp; Mohamed Hamza Allani
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Modèles et poids (gros fichiers : à ne pas versionner)
+*.pth
+*.pt
+models/*
+!models/.gitkeep
+
+# Données (ne jamais versionner le dataset)
+data/
+*.zip
+!p02-quantization-edge.zip
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Système
+.DS_Store
+Thumbs.db

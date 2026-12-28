@@ -1,0 +1,9 @@
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+pillow>=10.3.0
+numpy>=1.26.0
+prometheus-client>=0.20.0
+psutil>=5.9.0
+requests>=2.32.0
+# PyTorch CPU-only est installé dans le Dockerfile via --index-url https://download.pytorch.org/whl/cpu

@@ -1,0 +1,95 @@
+{
+  "model_variant": "INT8 (CPU)",
+  "classes": [
+    "glioma",
+    "meningioma",
+    "notumor",
+    "pituitary"
+  ],
+  "img_size": 128,
+  "preprocess_median_ms": 3.08,
+  "fp16_gpu_channels_last": {
+    "latency_p50_ms": 0.92,
+    "latency_p95_ms": 1.043
+  },
+  "variants": {
+    "FP32 (GPU)": {
+      "accuracy_pct": 88.438,
+      "macro_f1_pct": 88.22,
+      "recall_min_pct": 73.25,
+      "latency_p50_ms": 0.772,
+      "latency_p95_ms": 0.863,
+      "end_to_end_p50_ms": 3.852,
+      "throughput_img_s": 5174.08,
+      "size_mb": 1.571,
+      "memory_bs64_mb": 351.3,
+      "memory_bs1_mb": 23.914,
+      "conforme_sla": false
+    },
+    "FP16 (GPU)": {
+      "accuracy_pct": 88.375,
+      "macro_f1_pct": 88.17,
+      "recall_min_pct": 73.5,
+      "latency_p50_ms": 0.788,
+      "latency_p95_ms": 0.91,
+      "end_to_end_p50_ms": 3.868,
+      "throughput_img_s": 8556.957,
+      "size_mb": 0.79,
+      "memory_bs64_mb": 171.968,
+      "memory_bs1_mb": 21.268,
+      "conforme_sla": false
+    },
+    "FP32 (CPU)": {
+      "accuracy_pct": 88.438,
+      "macro_f1_pct": 88.22,
+      "recall_min_pct": 73.25,
+      "latency_p50_ms": 12.45,
+      "latency_p95_ms": 13.327,
+      "end_to_end_p50_ms": 15.53,
+      "throughput_img_s": 48.506,
+      "size_mb": 1.571,
+      "memory_bs64_mb": 88.318,
+      "memory_bs1_mb": 29.458,
+      "conforme_sla": false
+    },
+    "INT8 (CPU)": {
+      "accuracy_pct": 88.438,
+      "macro_f1_pct": 88.2,
+      "recall_min_pct": 72.25,
+      "latency_p50_ms": 6.751,
+      "latency_p95_ms": 7.577,
+      "end_to_end_p50_ms": 9.831,
+      "throughput_img_s": 162.398,
+      "size_mb": 0.409,
+      "memory_bs64_mb": 45.699,
+      "memory_bs1_mb": 17.105,
+      "conforme_sla": false
+    }
+  },
+  "recall_per_class": {
+    "FP32 (GPU)": {
+      "glioma": 73.25,
+      "meningioma": 85.0,
+      "notumor": 100.0,
+      "pituitary": 95.5
+    },
+    "FP16 (GPU)": {
+      "glioma": 73.5,
+      "meningioma": 85.0,
+      "notumor": 100.0,
+      "pituitary": 95.0
+    },
+    "FP32 (CPU)": {
+      "glioma": 73.25,
+      "meningioma": 85.0,
+      "notumor": 100.0,
+      "pituitary": 95.5
+    },
+    "INT8 (CPU)": {
+      "glioma": 72.25,
+      "meningioma": 85.5,
+      "notumor": 100.0,
+      "pituitary": 96.0
+    }
+  }
+}

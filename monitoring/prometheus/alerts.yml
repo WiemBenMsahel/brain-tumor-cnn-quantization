@@ -1,0 +1,68 @@
+groups:
+  - name: p02_edge_sla_alerts
+    rules:
+      # 1. SLA Latence p95 (cahier des charges : <= 20 ms)
+      - alert: EdgeInferenceLatencyP95High
+        expr: histogram_quantile(0.95, sum(rate(edge_inference_duration_seconds_bucket[2m])) by (le)) * 1000 > 20
+        for: 1m
+        labels:
+          severity: warning
+          axis: performance
+        annotations:
+          summary: "Latence p95 inférence supérieure au SLA (20 ms)"
+          description: "La latence p95 est de {{ $value | printf \"%.2f\" }} ms sur les 2 dernières minutes (seuil : 20 ms)."
+
+      # 2. SLA Mémoire RAM (cahier des charges : <= 60 Mo pour l'empreinte modèle/batch; alerte si RSS > 250 Mo hors PyTorch runtime)
+      - alert: EdgeProcessMemoryHigh
+        expr: (edge_process_memory_bytes / 1000000) > 250
+        for: 2m
+        labels:
+          severity: warning
+          axis: resources
+        annotations:
+          summary: "Consommation RAM élevée du service Edge"
+          description: "Le processus d'inférence consomme {{ $value | printf \"%.1f\" }} Mo RSS."
+
+      # 3. Qualité modèle : recall minimal sous le seuil SLA (80 %) — actuellement vrai pour glioma (72.25 %)
+      - alert: EdgeClassRecallBelowSLA
+        expr: edge_expert_review_recall_percent < 80
+        for: 30s
+        labels:
+          severity: critical
+          axis: model_quality
+        annotations:
+          summary: "Recall par classe inférieur au SLA (80 %) pour {{ $labels.class_name }}"
+          description: "Le recall mesuré sur {{ $labels.class_name }} est de {{ $value | printf \"%.2f\" }} % (seuil : 80 %)."
+
+      # 4. Confiance faible (dérive ou cas ambigu nécessitant une relecture médicale)
+      - alert: EdgeLowConfidenceSpike
+        expr: (sum(rate(edge_low_confidence_predictions_total[5m])) / clamp_min(sum(rate(edge_inferences_total[5m])), 0.001)) > 0.15
+        for: 1m
+        labels:
+          severity: warning
+          axis: data_drift
+        annotations:
+          summary: "Proportion élevée de prédictions à faible confiance (> 15 %)"
+          description: "{{ $value | humanizePercentage }} des prédictions ont une confiance < 0.60 sur 5 minutes."
+
+      # 5. Taux d'erreurs HTTP / prétraitement
+      - alert: EdgeInferenceErrorRateHigh
+        expr: (sum(rate(edge_inference_errors_total[2m])) / clamp_min(sum(rate(edge_inferences_total[2m])) + sum(rate(edge_inference_errors_total[2m])), 0.001)) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+          axis: reliability
+        annotations:
+          summary: "Taux d'erreurs d'inférence supérieur à 5 %"
+          description: "{{ $value | humanizePercentage }} des requêtes échouent."
+
+      # 6. Indisponibilité du service
+      - alert: EdgeInferenceServiceDown
+        expr: up{job="edge-inference-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          axis: availability
+        annotations:
+          summary: "Service d'inférence Edge inaccessible"
+          description: "Prometheus ne parvient plus à scraper edge-api:8000/metrics."

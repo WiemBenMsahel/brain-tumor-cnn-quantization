@@ -1,0 +1,19 @@
+{
+  "Système": "Linux-6.18.67+-x86_64-with-glibc2.39",
+  "CPU": "Intel(R) Xeon(R) CPU @ 2.00GHz",
+  "Coeurs CPU": 4,
+  "Threads utilisés": 4,
+  "RAM (Go)": 33.7,
+  "GPU": [
+    "Tesla T4",
+    "Tesla T4"
+  ],
+  "GPU utilisé": "cuda:0",
+  "Python": "3.13.16",
+  "PyTorch": "2.11.0+cu130",
+  "Torchvision": "0.26.0+cu130",
+  "CUDA (PyTorch)": 13.0,
+  "Batch size": 64,
+  "Taille image": 128,
+  "Graine": 42
+}
