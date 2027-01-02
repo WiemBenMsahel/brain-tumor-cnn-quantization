@@ -11,8 +11,11 @@ Endpoints :
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import random
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -41,16 +44,24 @@ from app.metrics import (
     SLA_RECALL_MIN_PCT,
     VALIDATION_ACCURACY_PCT,
     VALIDATION_RECALL_MIN_PCT,
+    init_series,
     refresh_system_metrics,
 )
 from app.preprocess import CLASS_NAMES, IMG_SIZE, preprocess_image_bytes
+
+logger = logging.getLogger("edge-api")
 
 # Configuration via variables d'environnement (modifiables dans docker-compose.yml)
 MODEL_PATH = Path(os.getenv("MODEL_PATH", "/app/models/cnn_int8_cpu.pt"))
 MODEL_VARIANT = os.getenv("MODEL_VARIANT", "INT8 (CPU)")
 CPU_THREADS = int(os.getenv("CPU_THREADS", "4"))
 LOW_CONF_THRESHOLD = float(os.getenv("LOW_CONF_THRESHOLD", "0.60"))
-ALLOW_DEMO_MODE = os.getenv("ALLOW_DEMO_MODE", "true").lower() in ("1", "true", "yes")
+ALLOW_DEMO_MODE = os.getenv("ALLOW_DEMO_MODE", "false").lower() in ("1", "true", "yes")
+MAX_UPLOAD_BYTES = int(float(os.getenv("MAX_UPLOAD_MB", "10")) * 1_000_000)
+# Résultats du benchmark : source unique des valeurs de référence exposées à Prometheus
+MODEL_METRICS_PATH = Path(
+    os.getenv("MODEL_METRICS_PATH", str(Path(__file__).resolve().parents[1] / "results" / "model_metrics.json"))
+)
 
 # Seuils du cahier des charges Edge (cf. notebook §1)
 SLA_LATENCY_THRESHOLD_MS = float(os.getenv("SLA_LATENCY_THRESHOLD_MS", "20.0"))
@@ -68,6 +79,9 @@ class ModelRunner:
         self.model_size_bytes = 0
         self.format = "TorchScript"
         self.device = "cpu"
+        # Une inférence à la fois : chacune utilise déjà CPU_THREADS threads, les exécuter
+        # en parallèle surchargerait le CPU et fausserait la latence mesurée.
+        self.lock = threading.Lock()
 
     def load(self) -> None:
         if MODEL_PATH.exists():
@@ -75,7 +89,12 @@ class ModelRunner:
 
             torch.set_num_threads(CPU_THREADS)
             if "INT8" in MODEL_VARIANT.upper():
-                torch.backends.quantized.engine = "fbgemm"
+                # fbgemm/x86 : serveurs x86 ; qnnpack : ARM (Raspberry Pi, Jetson) ; onednn : Windows
+                supported = torch.backends.quantized.supported_engines
+                engine = next((e for e in ("fbgemm", "x86", "qnnpack", "onednn") if e in supported), None)
+                if engine is None:
+                    raise RuntimeError(f"Aucun moteur INT8 disponible dans ce build PyTorch : {supported}")
+                torch.backends.quantized.engine = engine
             self.torch = torch
             self.model = torch.jit.load(str(MODEL_PATH), map_location="cpu").eval()
             self.model_size_bytes = MODEL_PATH.stat().st_size
@@ -88,7 +107,7 @@ class ModelRunner:
         elif ALLOW_DEMO_MODE:
             # Mode simulation honnête : permet de démarrer Prometheus + Grafana même sans le fichier .pt Kaggle
             self.mode = "simulation"
-            self.model_size_bytes = 444_000  # Taille exacte de cnn_int8_cpu.pt mesurée sur Kaggle (0.444 Mo)
+            self.model_size_bytes = 446_000  # Taille de cnn_int8_cpu.pt mesurée sur Kaggle (0.446 Mo)
         else:
             raise RuntimeError(
                 f"Modèle introuvable : {MODEL_PATH}. Copiez cnn_int8_cpu.pt dans models/ "
@@ -104,15 +123,15 @@ class ModelRunner:
                 probs = self.torch.softmax(logits, dim=1)[0].cpu().numpy()
             return probs
 
-        # Mode simulation : reproduit la latence réelle INT8 CPU (~6.75 ms p50, ~7.58 ms p95)
+        # Mode simulation : reproduit la latence réelle INT8 CPU (~3.68 ms p50, ~4.08 ms p95)
         # et des probabilités cohérentes avec le benchmark Kaggle
-        sim_ms = max(4.0, random.gauss(6.75, 0.45))
+        sim_ms = max(2.5, random.gauss(3.68, 0.24))
         if random.random() < 0.04:
             sim_ms += random.uniform(2.0, 6.0)
         time.sleep(sim_ms / 1000.0)
 
         # Répartition réaliste (légèrement sensible à la luminosité pour illustrer la dérive)
-        if intensity_mean > 0.68 or intensity_mean < 0.08:
+        if intensity_mean > 0.55 or intensity_mean < 0.08:
             # Cas dérive image -> confiances plus faibles
             raw = np.array([0.38, 0.27, 0.20, 0.15]) + np.random.uniform(0.0, 0.12, size=4)
         else:
@@ -123,6 +142,22 @@ class ModelRunner:
 
 
 runner = ModelRunner()
+
+
+def publish_reference_metrics() -> None:
+    """Publie accuracy / recall de test lus dans results/model_metrics.json."""
+    if not MODEL_METRICS_PATH.exists():
+        logger.warning("Métriques de référence absentes : %s", MODEL_METRICS_PATH)
+        return
+    ref = json.loads(MODEL_METRICS_PATH.read_text(encoding="utf-8"))
+    if ref["classes"] != CLASS_NAMES:
+        raise RuntimeError(f"Ordre des classes incohérent : {ref['classes']} != {CLASS_NAMES}")
+    for name, values in ref["variants"].items():
+        VALIDATION_ACCURACY_PCT.labels(model_variant=name).set(values["accuracy_pct"])
+        VALIDATION_RECALL_MIN_PCT.labels(model_variant=name).set(values["recall_min_pct"])
+    # Valeur initiale = recall de test ; remplacée ensuite via /feedback/recall
+    for cls, val in ref["recall_per_class"].get(MODEL_VARIANT, {}).items():
+        EXPERT_REVIEW_RECALL_PCT.labels(class_name=cls).set(val)
 
 
 @asynccontextmanager
@@ -139,17 +174,8 @@ async def lifespan(app: FastAPI):
     SLA_MEMORY_MB.set(SLA_MEMORY_THRESHOLD_MB)
     SLA_RECALL_MIN_PCT.set(SLA_RECALL_MIN_THRESHOLD_PCT)
 
-    # Valeurs de référence issues de l'exécution Kaggle P02 (results/benchmark_results.csv)
-    VALIDATION_ACCURACY_PCT.labels(model_variant="INT8 (CPU)").set(88.438)
-    VALIDATION_ACCURACY_PCT.labels(model_variant="FP32 (CPU)").set(88.438)
-    VALIDATION_RECALL_MIN_PCT.labels(model_variant="INT8 (CPU)").set(72.25)
-    VALIDATION_RECALL_MIN_PCT.labels(model_variant="FP32 (CPU)").set(73.25)
-
-    # Initialise le suivi expert avec le recall de test Kaggle (mis à jour ensuite via /feedback/recall)
-    initial_recall = {"glioma": 72.25, "meningioma": 85.50, "notumor": 100.00, "pituitary": 96.00}
-    for cls, val in initial_recall.items():
-        EXPERT_REVIEW_RECALL_PCT.labels(class_name=cls).set(val)
-
+    init_series(CLASS_NAMES, MODEL_VARIANT, runner.mode)
+    publish_reference_metrics()
     refresh_system_metrics()
     yield
 
@@ -207,11 +233,16 @@ def model_info() -> Dict[str, object]:
 
 
 @app.post("/predict")
-async def predict(file: UploadFile = File(...)) -> Dict[str, object]:
+def predict(file: UploadFile = File(...)) -> Dict[str, object]:
+    # Fonction synchrone : FastAPI l'exécute dans un thread, /health et /metrics restent donc
+    # disponibles pendant une inférence.
     t_total_start = time.perf_counter()
 
     try:
-        raw_bytes = await file.read()
+        raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            INFERENCE_ERRORS_TOTAL.labels(error_type="file_too_large").inc()
+            raise HTTPException(status_code=413, detail=f"Image trop lourde (max {MAX_UPLOAD_BYTES / 1e6:g} Mo).")
         if not raw_bytes:
             INFERENCE_ERRORS_TOTAL.labels(error_type="empty_file").inc()
             raise HTTPException(status_code=400, detail="Fichier image vide.")
@@ -231,13 +262,15 @@ async def predict(file: UploadFile = File(...)) -> Dict[str, object]:
     pre_s = time.perf_counter() - t_pre_start
 
     # 2. Inférence
-    t_inf_start = time.perf_counter()
     try:
-        probs = runner.predict_proba(tensor_np, intensity_mean)
+        with runner.lock:  # l'attente éventuelle compte dans le bout-en-bout, pas dans l'inférence
+            t_inf_start = time.perf_counter()
+            probs = runner.predict_proba(tensor_np, intensity_mean)
+            inf_s = time.perf_counter() - t_inf_start
     except Exception as exc:
         INFERENCE_ERRORS_TOTAL.labels(error_type="inference_error").inc()
-        raise HTTPException(status_code=500, detail=f"Erreur d'inférence : {exc}")
-    inf_s = time.perf_counter() - t_inf_start
+        logger.exception("Échec de l'inférence")  # le détail reste dans les logs, pas dans la réponse
+        raise HTTPException(status_code=500, detail="Erreur d'inférence.") from exc
     total_s = time.perf_counter() - t_total_start
 
     pred_idx = int(np.argmax(probs))

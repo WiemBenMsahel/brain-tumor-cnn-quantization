@@ -8,16 +8,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MODEL_PATH=/app/models/cnn_int8_cpu.pt \
     MODEL_VARIANT="INT8 (CPU)" \
     CPU_THREADS=4 \
-    ALLOW_DEMO_MODE=true
+    ALLOW_DEMO_MODE=false
 
 # Dépendances Python de l'API (sans GPU)
 COPY app/requirements-api.txt /app/requirements-api.txt
-RUN pip install --no-cache-dir -r /app/requirements-api.txt \
-    && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+# torch : même version que l'export Kaggle (results/environment.json), un fichier TorchScript
+# n'étant pas garanti lisible par une version de PyTorch plus ancienne.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 \
+    && pip install --no-cache-dir -r /app/requirements-api.txt
 
 # Code applicatif + dossier modèles (monté en volume par docker-compose)
 COPY app /app/app
-RUN mkdir -p /app/models
+COPY results/model_metrics.json /app/results/model_metrics.json
+RUN mkdir -p /app/models && useradd --no-create-home --uid 10001 edge
+USER edge
 
 EXPOSE 8000
 

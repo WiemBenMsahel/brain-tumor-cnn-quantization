@@ -10,6 +10,8 @@ Couvre les 4 axes recommandés par le guide Architectures de l'IA :
 from __future__ import annotations
 
 import os
+from typing import Iterable
+
 import psutil
 from prometheus_client import Counter, Gauge, Histogram
 
@@ -119,6 +121,22 @@ EXPERT_REVIEW_RECALL_PCT = Gauge(
     "Recall par classe mesuré sur un échantillon relu par un expert (feedback MLOps)",
     ["class_name"],
 )
+
+ERROR_TYPES = ("empty_file", "file_too_large", "read_error", "invalid_image", "inference_error")
+
+
+def init_series(class_names: Iterable[str], model_variant: str, mode: str) -> None:
+    """Crée les compteurs à 0 dès le démarrage.
+
+    Sans cela, une série absente rend l'expression PromQL vide : l'alerte sur le taux d'erreurs
+    ne se déclencherait pas si toutes les requêtes échouaient depuis le démarrage.
+    """
+    for cls in class_names:
+        INFERENCES_TOTAL.labels(predicted_class=cls, model_variant=model_variant, mode=mode)
+        LOW_CONFIDENCE_TOTAL.labels(predicted_class=cls)
+    for error_type in ERROR_TYPES:
+        INFERENCE_ERRORS_TOTAL.labels(error_type=error_type)
+
 
 _PROC = psutil.Process(os.getpid())
 _PROC.cpu_percent(interval=None)  # amorce la mesure CPU

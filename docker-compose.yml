@@ -4,6 +4,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: p02-edge-api
     container_name: p02-edge-api
     ports:
       - "8000:8000"
@@ -11,7 +12,7 @@ services:
       - MODEL_PATH=/app/models/cnn_int8_cpu.pt
       - MODEL_VARIANT=INT8 (CPU)
       - CPU_THREADS=4
-      - ALLOW_DEMO_MODE=true
+      - ALLOW_DEMO_MODE=${ALLOW_DEMO_MODE:-true}  # false : refuse de démarrer sans modèle réel
       - SLA_LATENCY_THRESHOLD_MS=20.0
       - SLA_MEMORY_THRESHOLD_MB=60.0
       - SLA_RECALL_MIN_THRESHOLD_PCT=80.0
@@ -32,7 +33,7 @@ services:
       - "--storage.tsdb.retention.time=7d"
       - "--web.enable-lifecycle"
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -48,10 +49,10 @@ services:
     image: grafana/grafana:11.2.2
     container_name: p02-grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/p02_edge_monitoring.json
     volumes:
@@ -66,17 +67,19 @@ services:
 
   # 4. Générateur de trafic synthétique (optionnel, lancé via : docker compose --profile demo up)
   load-generator:
-    image: python:3.11-slim
+    build: .
+    image: p02-edge-api  # contient déjà pillow, numpy et requests
     container_name: p02-load-generator
     profiles: ["demo"]
     working_dir: /work
     volumes:
       - ./scripts:/work/scripts:ro
-    command: >
-      sh -c "pip install --no-cache-dir pillow numpy requests &&
-             python /work/scripts/simulate_traffic.py --url http://edge-api:8000 --rate 3.0"
+    command: ["python", "/work/scripts/simulate_traffic.py", "--url", "http://edge-api:8000", "--rate", "3.0"]
+    healthcheck:
+      disable: true  # ce conteneur ne sert pas l'API
     depends_on:
-      - edge-api
+      edge-api:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - monitoring

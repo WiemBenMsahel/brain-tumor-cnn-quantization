@@ -35,7 +35,7 @@ def make_synthetic_mri(drift: bool = False) -> bytes:
         # Simule une dérive d'acquisition (IRM surexposée / faible contraste)
         arr = np.clip(arr * 0.65 + 0.52, 0.0, 1.0)
 
-    img = Image.fromarray((arr * 255).astype(np.uint8), mode="L")
+    img = Image.fromarray((arr * 255).astype(np.uint8))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -47,13 +47,15 @@ def main() -> None:
     parser.add_argument("--rate", type=float, default=3.0, help="Requêtes par seconde")
     parser.add_argument("--count", type=int, default=0, help="Nombre total de requêtes (0 = infini)")
     parser.add_argument("--images-dir", type=Path, default=None, help="Dossier d'images IRM réelles (optionnel)")
-    parser.add_argument("--drift-demo", action="store_true", help="Injecte périodiquement des images en dérive de luminosité")
+    parser.add_argument("--drift-demo", action="store_true", help="Envoie uniquement des images en dérive (par défaut : 10 images sur 50)")
     args = parser.parse_args()
 
     files_pool = []
-    if args.images_dir and args.images_dir.exists():
+    if args.images_dir:
         exts = {".jpg", ".jpeg", ".png", ".bmp"}
         files_pool = [p for p in args.images_dir.rglob("*") if p.suffix.lower() in exts]
+        if not files_pool:
+            parser.error(f"Aucune image trouvée dans {args.images_dir}")
         print(f"Chargé {len(files_pool)} images réelles depuis {args.images_dir}")
 
     predict_url = args.url.rstrip("/") + "/predict"

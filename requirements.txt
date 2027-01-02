@@ -12,3 +12,4 @@ requests>=2.32
 prometheus-client>=0.20
 jupyter
 onnx>=1.16
+onnxscript  # requis par torch.onnx.export (export ignoré sur Kaggle sans ce paquet)

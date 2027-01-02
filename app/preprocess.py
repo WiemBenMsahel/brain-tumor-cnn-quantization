@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 IMG_SIZE = 128
+MAX_PIXELS = 25_000_000  # refuse les images qui satureraient la RAM une fois décompressées
 CLASS_NAMES = ["glioma", "meningioma", "notumor", "pituitary"]
 
 
@@ -23,7 +24,10 @@ def preprocess_image_bytes(raw_bytes: bytes, img_size: int = IMG_SIZE) -> Tuple[
     afin d'être directement lisibles dans Prometheus/Grafana pour la détection de dérive.
     """
     with Image.open(io.BytesIO(raw_bytes)) as img:
-        gray = img.convert("L").resize((img_size, img_size), Image.Resampling.BILINEAR)
+        if img.width * img.height > MAX_PIXELS:
+            raise ValueError(f"dimensions trop grandes ({img.width}x{img.height})")
+        # RGB puis L : même enchaînement que ImageFolder + transforms.Grayscale à l'entraînement
+        gray = img.convert("RGB").convert("L").resize((img_size, img_size), Image.Resampling.BILINEAR)
         arr_01 = np.asarray(gray, dtype=np.float32) / 255.0
 
     intensity_mean = float(arr_01.mean())

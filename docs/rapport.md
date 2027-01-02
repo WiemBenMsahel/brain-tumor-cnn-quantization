@@ -43,18 +43,18 @@ Un CNN de classification d'IRM cérébrales doit être déployé sur une machine
 
 | Variante | Appareil | Accuracy (%) | Macro-F1 (%) | Recall min (%) | Taille (Mo) | Latence p50 (ms) | Latence p95 (ms) | Bout-en-bout p50* | Débit bs64 (img/s) | Mémoire bs64 (Mo) | Mémoire bs1 (Mo) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| FP32 (GPU) | GPU | 88.44 | 88.22 | 73.25 | 1.571 | 0.772 ± 0.129 | 0.863 | 3.852 ms | 5 174.1 | 351.30 | 23.91 |
-| FP16 (GPU) | GPU | 88.38 | 88.17 | 73.50 | 0.790 | 0.788 ± 0.012 | 0.910 | 3.868 ms | 8 557.0 | 171.97 | 21.27 |
-| FP32 (CPU) | CPU | 88.44 | 88.22 | 73.25 | 1.571 (TS: 1.612) | 12.450 ± 0.040 | 13.327 | 15.530 ms | 48.5 | 88.32 | 29.46 |
-| **INT8 (CPU)** | **CPU** | **88.44** | **88.20** | **72.25** | **0.409 (TS: 0.444)** | **6.751 ± 0.038** | **7.577** | **9.831 ms** | **162.4** | **45.70** | **17.11** |
+| FP32 (GPU) | GPU | 88.44 | 88.22 | 73.25 | 1.571 | 0.916 ± 0.067 | 1.032 | 4.066 ms | 5 137.2 | 351.33 | 23.95 |
+| FP16 (GPU) | GPU | 88.38 | 88.17 | 73.50 | 0.790 | 1.015 ± 0.046 | 1.170 | 4.165 ms | 8 225.3 | 172.00 | 21.30 |
+| FP32 (CPU) | CPU | 88.44 | 88.22 | 73.25 | 1.571 (TS: 1.615) | 6.602 ± 0.048 | 7.331 | 9.752 ms | 100.7 | 57.95 | 29.64 |
+| **INT8 (CPU)** | **CPU** | **88.44** | **88.20** | **72.25** | **0.409 (TS: 0.446)** | **3.685 ± 0.081** | **4.083** | **6.835 ms** | **328.0** | **45.83** | **17.25** |
 
-*\*Inclut le prétraitement médian mesuré séparément : **3.08 ms / image**.*
+*\*Inclut le prétraitement médian mesuré séparément : **3.15 ms / image**.*
 
 ### Gains relatifs (même appareil)
 
-- **INT8 (CPU) vs FP32 (CPU) :** taille **÷3.84** (TorchScript : 1.612 → **0.444 Mo**, concordance **100.00 %** sur 320 images), latence p50 **×1.84**, débit **×3.35**, mémoire bs64 **÷1.93** (bs1 : **÷1.72**), Δ accuracy **0.00 pt** (23 prédictions différentes sur 1 600).
-- **FP16 (GPU) vs FP32 (GPU) :** taille **÷1.99**, latence p50 **×0.98**, débit **×1.65**, mémoire bs64 **÷2.04**, Δ accuracy **−0.06 pt** (3 prédictions différentes sur 1 600).
-- **Test complémentaire FP16 GPU `channels_last` (NHWC) :** latence p50 = **`0.920 ms`** | p95 = **`1.043 ms`** (plus lent à `batch=1` à cause du surcoût de format sur un petit tenseur).
+- **INT8 (CPU) vs FP32 (CPU) :** taille **÷3.84** (TorchScript : 1.615 → **0.446 Mo**, concordance **100.00 %** sur 320 images), latence p50 **×1.79**, débit **×3.26**, mémoire bs64 **÷1.26** (bs1 : **÷1.72**), Δ accuracy **0.00 pt** (23 prédictions différentes sur 1 600).
+- **FP16 (GPU) vs FP32 (GPU) :** taille **÷1.99**, latence p50 **×0.90** (plus lent à `batch=1`), débit **×1.60**, mémoire bs64 **÷2.04**, Δ accuracy **−0.06 pt** (3 prédictions différentes sur 1 600).
+- **Test complémentaire FP16 GPU `channels_last` (NHWC) :** latence p50 = **`1.013 ms`** | p95 = **`1.168 ms`** (aucun gain notable à `batch=1` par rapport au format NCHW : `1.015 ms`).
 
 ![Courbes de compromis](../results/courbes_compromis.png)
 
@@ -83,10 +83,10 @@ Un CNN de classification d'IRM cérébrales doit être déployé sur une machine
 |---|---|---:|---|
 | FP32 (GPU) | `implicit_convolve_sgemm` (3 noyaux) | ~80 % | Convolutions standard FP32 |
 | FP16 (GPU) | `nchwToNhwcKernel` | **14.9 %** | Conversion de layout NCHW→NHWC |
-| FP32 (CPU) | `aten::max_pool2d_with_indices` | **51.5 %** | Surcoût du calcul d'indices même en inférence |
-| INT8 (CPU) | `quantized::conv2d_relu` | **94.9 %** | Fusion Conv+BN+ReLU efficace |
+| FP32 (CPU) | `aten::mkldnn_convolution` | **43.4 %** | Convolutions FP32, suivies de près par `max_pool2d_with_indices` (40.7 %) |
+| INT8 (CPU) | `quantized::conv2d_relu` | **88.7 %** | Fusion Conv+BN+ReLU efficace |
 
-Le **prétraitement médian (`3.08 ms`)** représente **31 %** du temps total bout-en-bout sur INT8 CPU (`9.83 ms`) et **80 %** sur GPU (`3.87 ms`).
+Le **prétraitement médian (`3.15 ms`)** représente **46 %** du temps total bout-en-bout sur INT8 CPU (`6.83 ms`) et **76 %** sur FP16 GPU (`4.17 ms`).
 
 ![Latence bout-en-bout](../results/latence_bout_en_bout.png)
 
@@ -96,10 +96,10 @@ Le **prétraitement médian (`3.08 ms`)** représente **31 %** du temps total bo
 |---|---|---|---|---|---|---|
 | FP32 (GPU) | ✅ | ❌ (73.25 %) | ✅ | ✅ | n/a | **Non** |
 | FP16 (GPU) | ✅ | ❌ (73.50 %) | ✅ | ✅ | n/a | **Non** |
-| FP32 (CPU) | ✅ | ❌ (73.25 %) | ✅ | ✅ | ❌ (88.32 Mo) | **Non** |
-| **INT8 (CPU)** | ✅ | ❌ (**72.25 %**) | ✅ (7.58 ms) | ✅ (0.41 Mo) | ✅ (45.70 Mo) | **Non** |
+| FP32 (CPU) | ✅ | ❌ (73.25 %) | ✅ | ✅ | ✅ (57.95 Mo) | **Non** |
+| **INT8 (CPU)** | ✅ | ❌ (**72.25 %**) | ✅ (4.08 ms) | ✅ (0.41 Mo) | ✅ (45.83 Mo) | **Non** |
 
-> **Verdict :** **Aucune variante ne valide intégralement le cahier des charges.** **`INT8 (CPU)`** (format **TorchScript `cnn_int8_cpu.pt`**, `0.444 Mo`, concordance **100.00 %** sur 320 images) est **la meilleure candidate technique** (seule variante CPU respectant latence, taille et mémoire), mais elle **n'est pas validée pour le déploiement** tant que le recall de `glioma` reste inférieur à 80 %.
+> **Verdict :** **Aucune variante ne valide intégralement le cahier des charges.** **`INT8 (CPU)`** (format **TorchScript `cnn_int8_cpu.pt`**, `0.446 Mo`, concordance **100.00 %** sur 320 images) est **la meilleure candidate technique** (la plus rapide et la plus légère sur CPU ; `FP32 (CPU)` respecte aussi latence, taille et mémoire, mais avec une marge RAM de 2 Mo seulement), mais elle **n'est pas validée pour le déploiement** tant que le recall de `glioma` reste inférieur à 80 %.
 
 ## 8. Déploiement et monitoring (Prometheus + Grafana)
 

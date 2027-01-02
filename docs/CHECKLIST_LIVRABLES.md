@@ -24,4 +24,4 @@
 
 - [x] Renseigner les **noms du binôme** dans `README.md`, `LICENSE`, `docs/rapport.md` et `docs/rapport.html`
 - [x] Générer `docs/rapport.pdf`
-- [x] Copier `cnn_int8_cpu.pt` dans `models/` pour activer l'inférence réelle TorchScript dans Docker
+- [ ] Copier `cnn_int8_cpu.pt` dans `models/` (non versionné : à refaire après chaque clone) pour activer l'inférence réelle TorchScript dans Docker
